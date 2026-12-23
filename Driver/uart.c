@@ -22,7 +22,8 @@ typedef struct uart_reg_info
     unsigned long aux_mu_cntl_reg;
     unsigned long aux_mu_stat_reg;
     unsigned long aux_mu_baud_reg;
-    unsigned long irq_enable1;
+    unsigned long irq_enable;
+    unsigned long irq_disable;
 
     bool is_ready;
 } UartRegInfoT;
@@ -109,7 +110,8 @@ static void uart_assemble_registers(void)
     uart_reg_info.aux_mu_stat_reg = uart_reg_info.uart_base + 0x24;
     uart_reg_info.aux_mu_baud_reg = uart_reg_info.uart_base + 0x28;
 
-    uart_reg_info.irq_enable1 = uart_reg_info.irq_base + 0x10;
+    uart_reg_info.irq_enable = uart_reg_info.irq_base + 0x10;
+    uart_reg_info.irq_disable = uart_reg_info.irq_base + 0x1C;
 
     uart_reg_info.is_ready = true;
 }
@@ -197,11 +199,18 @@ void uart_open_ier_reg()
     unsigned int ier = mmio_read(uart_reg_info.aux_mu_ier_reg);
     ier |= AUX_MU_IER_RX_ENABLE; // 0x01
     mmio_write(uart_reg_info.aux_mu_ier_reg, ier);
+}
 
-    // [新增] 啟用第二層中斷控制器的 AUX IRQ (Bit 29)
-    unsigned int enable_irq1 = mmio_read(uart_reg_info.irq_enable1);
-    enable_irq1 |= (1 << 29);
-    mmio_write(uart_reg_info.irq_enable1, enable_irq1);
+void uart_enable_irq()
+{
+    //不要先讀值再寫，才可以確保這行執行中間不會被interrupt打斷
+    mmio_write(uart_reg_info.irq_enable, (1 << 29));
+}
+
+void uart_disable_irq()
+{
+    //不要先讀值再寫，才可以確保這行執行中間不會被interrupt打斷
+    mmio_write(uart_reg_info.irq_disable, (1 << 29));
 }
 
 void uart_interrupt_handler()

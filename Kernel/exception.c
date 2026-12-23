@@ -7,10 +7,7 @@
 #include "../Board/common.h"
 #include "../Shell/shell.h"
 #include "../Driver/time.h"
-
-// +2026/03/29 變更點：新增去重旗標，避免同一來源 IRQ 在 deferred task 尚未執行前重複 enqueue。
-static volatile bool timer_task_queued = false;
-static volatile bool uart_task_queued = false;
+#include "../Driver/uart.h"
 
 static void deferred_timer_irq_task(int argc, char** argv)
 {
@@ -20,7 +17,6 @@ static void deferred_timer_irq_task(int argc, char** argv)
     // +2026/03/29 變更點：原本在 irq_routing 直接執行 timer handler，改為在 queue 階段執行。
     timer_interrupt_router();
     shell_notify_async_event();
-    timer_task_queued = false;
 }
 
 static void deferred_uart_irq_task(int argc, char** argv)
@@ -30,7 +26,7 @@ static void deferred_uart_irq_task(int argc, char** argv)
 
     // +2026/03/29 變更點：原本在 irq_routing 直接執行 uart handler，改為 deferred task 執行。
     uart_interrupt_handler();
-    uart_task_queued = false;
+    uart_enable_irq();
 }
 
 void daif_mask_all(void)
@@ -149,28 +145,20 @@ static void irq_routing(unsigned long elr, unsigned long spsr, unsigned long *ct
         // 這裡只 enqueue deferred task，不在 IRQ routing 階段執行重工作。
         if (irq_src & (1 << 1))
         {
-            set_core_timer_interrupt_tick(~0ULL);
+            set_core_timer_interrupt_tick(~0ULL);// ① 先把門鈴線關掉
 
-            if (timer_task_queued == false)
-            {
-                set_core_timer_interrupt_tick(~0ULL);          // ① 先把門鈴線關掉
-                
-                // +2026/03/29 變更點：irq_routing 僅 enqueue，不做重 callback。
-                bool queued = io_task_enqueue(
-                    IO_TASK_TYPE_TIMER_CALLBACK,
-                    IO_TASK_PRIORITY_HIGH,
-                    deferred_timer_irq_task,
-                    0,
-                    NULL,
-                    0
-                );
-
-                if (queued)
-                {
-                    timer_task_queued = true;
-                }
-            }
+            // +2026/03/29 變更點：irq_routing 僅 enqueue，不做重 callback。
+            io_task_enqueue(
+                IO_TASK_TYPE_TIMER_CALLBACK,
+                IO_TASK_PRIORITY_HIGH,
+                deferred_timer_irq_task,
+                0,
+                NULL,
+                0,
+                true
+            );
         }
+        
 
         // Bit 8 = GPU interrupt（ARM_IRQPENDING_0）：
         // Broadcom 的 IRQ controller 架構中，AUX UART 中斷通過 GPU domain 路由，
@@ -183,23 +171,19 @@ static void irq_routing(unsigned long elr, unsigned long spsr, unsigned long *ct
                 unsigned int uart_irq_pending = mmio_read(dtb_ctx.interrupt_info.arm_ctrl_intc_base + 0x04);
                 if (uart_irq_pending & (1 << 29))
                 {
-                    if (!uart_task_queued)
-                    {
-                        // +2026/03/29 變更點：uart IRQ 來源改為 enqueue deferred task。
-                        bool queued = io_task_enqueue(
-                            IO_TASK_TYPE_UART_RX,
-                            IO_TASK_PRIORITY_MEDIUM,
-                            deferred_uart_irq_task,
-                            0,
-                            NULL,
-                            0
-                        );
+                    uart_disable_irq();
 
-                        if (queued)
-                        {
-                            uart_task_queued = true;
-                        }
-                    }
+                    // +2026/03/29 變更點：uart IRQ 來源改為 enqueue deferred task。
+                    bool success = io_task_enqueue(
+                        IO_TASK_TYPE_UART_RX,
+                        IO_TASK_PRIORITY_MEDIUM,
+                        deferred_uart_irq_task,
+                        0,
+                        NULL,
+                        0,
+                        true
+                    );
+
                 }
             }
         }
@@ -212,6 +196,8 @@ static void irq_routing(unsigned long elr, unsigned long spsr, unsigned long *ct
             early_uart_send_hex(irq_src);
             early_uart_puts("\n");
         }
+
+        
     }
 
     // =========================================================

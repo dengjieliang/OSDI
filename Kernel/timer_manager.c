@@ -232,6 +232,14 @@ bool add_timer(CommandFunc callback, int argc, char** argv, double after_seconds
 //   - 實際 callback 執行由 io_task_run_all 統一調度，可被更高優先 IRQ 打斷（nested）。
 //   - 硬體 compare re-arm 保留在此函式末段（最小必要流程）。
 //   - 原本的排序邏輯在 add_timer 中，此函式不動。
+void Open_timer_timetick()
+{
+    if (timer_list_head != NULL)
+    {
+        set_core_timer_interrupt_tick(timer_list_head->trigger_tick);
+    }
+}
+
 void timer_interrupt_router(void)
 {
     unsigned long long current_tick = get_current_tick();

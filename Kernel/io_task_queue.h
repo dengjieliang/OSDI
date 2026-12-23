@@ -57,12 +57,13 @@ void io_task_queue_init(void);
 // 通用 enqueue 入口。
 // deadline_tick 統一使用 tick，若外部邏輯以 second 為主，需在呼叫前先轉換。
 bool io_task_enqueue(
-    IoTaskType type,
-    IoTaskPriority priority,
-    CommandFunc callback,
-    int argc,
-    char** argv,
-    unsigned long long deadline_tick
+	IoTaskType type,
+	IoTaskPriority priority,
+	CommandFunc callback,
+	int argc,
+	char** argv,
+	unsigned long long deadline_tick,
+	bool allow_enqueue
 );
 
 // timer 專用包裝：本質仍呼叫通用 enqueue。
@@ -73,10 +74,6 @@ bool io_task_enqueue_timer(
     char** argv,
     unsigned long long deadline_tick
 );
-
-// UART 事件包裝（無 callback/參數，純事件型 task）。
-bool io_task_enqueue_uart_rx(IoTaskPriority priority);
-bool io_task_enqueue_uart_tx(IoTaskPriority priority);
 
 // 取出下一個可執行 task（依優先級）。
 bool io_task_dequeue(IoTask* out_task);

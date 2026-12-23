@@ -8,6 +8,8 @@ void uart_init();
 void uart_init_dynamic();
 void uart_aux_mu_cntl_reg();
 void uart_open_ier_reg();
+void uart_enable_irq();
+void uart_disable_irq();
 void uart_interrupt_handler();
 
 //blocking UART I/O functions

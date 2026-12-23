@@ -7,16 +7,17 @@
 static IoTask task_pool[IO_TASK_MAX_COUNT];
 // 空閒任務鍊結串列頭。
 static IoTask* free_list_head = NULL;
+static int free_count;
 // 各優先級 ready queue 的頭尾指標（FIFO）。
 static IoTask* ready_head[IO_TASK_PRIORITY_COUNT];
 static IoTask* ready_tail[IO_TASK_PRIORITY_COUNT];
 
 // 從 free list 取出一個 task（呼叫端需已在臨界區）。
-static IoTask* allocate_task_unsafe(void)
+static IoTask* allocate_task_unsafe(bool allow_enqueue)
 {
 	IoTask* task = free_list_head;
 
-	if (task == NULL)
+	if (task == NULL || (free_count <= 2 && allow_enqueue == false))
 	{
 		return NULL;
 	}
@@ -24,6 +25,7 @@ static IoTask* allocate_task_unsafe(void)
 	free_list_head = task->next;
 	task->next = NULL;
 	task->in_use = true;
+	free_count -= 1;
 	return task;
 }
 
@@ -38,6 +40,7 @@ static void free_task_unsafe(IoTask* task)
 	task->in_use = false;
 	task->next = free_list_head;
 	free_list_head = task;
+	free_count += 1;
 }
 
 // 依 task->priority 放入對應 ready queue 尾端（呼叫端需已在臨界區）。
@@ -114,6 +117,8 @@ void io_task_queue_init(void)
 		task_pool[i].next = free_list_head;
 		free_list_head = &task_pool[i];
 	}
+
+	free_count = IO_TASK_MAX_COUNT;
 }
 
 bool io_task_enqueue(
@@ -122,7 +127,8 @@ bool io_task_enqueue(
 	CommandFunc callback,
 	int argc,
 	char** argv,
-	unsigned long long deadline_tick
+	unsigned long long deadline_tick,
+	bool allow_enqueue
 )
 {
 	// priority 越界代表呼叫端傳入了無效排程層級。
@@ -145,7 +151,8 @@ bool io_task_enqueue(
 
 	// 進入臨界區，避免 enqueue 與 dequeue/IRQ 同時修改 queue 狀態。
 	unsigned long saved_daif = local_irq_save();
-	IoTask* task = allocate_task_unsafe();
+
+	IoTask* task = allocate_task_unsafe(allow_enqueue);
 
 	// pool 耗盡時直接失敗，不做動態擴容。
 	if (task == NULL)
@@ -208,20 +215,9 @@ bool io_task_enqueue_timer(
 		callback,
 		argc,
 		argv,
-		deadline_tick
+		deadline_tick,
+		false
 	);
-}
-
-bool io_task_enqueue_uart_rx(IoTaskPriority priority)
-{
-	// UART RX 目前先作為純事件 task；若之後要帶資料可再擴充 payload 欄位。
-	return io_task_enqueue(IO_TASK_TYPE_UART_RX, priority, NULL, 0, NULL, 0);
-}
-
-bool io_task_enqueue_uart_tx(IoTaskPriority priority)
-{
-	// UART TX 目前也先作為純事件 task；deadline 不使用時填 0。
-	return io_task_enqueue(IO_TASK_TYPE_UART_TX, priority, NULL, 0, NULL, 0);
 }
 
 bool io_task_dequeue(IoTask* out_task)
@@ -311,7 +307,7 @@ void io_task_run_once(void)
 	// 這裡用 stack 上的暫存 task 接住 dequeue 結果，之後安全地執行 callback。
 	IoTask task;
 
-	if (!io_task_dequeue(&task))
+	if (io_task_dequeue(&task) == false)
 	{
 		// 沒有任務時不做任何事。
 		return;

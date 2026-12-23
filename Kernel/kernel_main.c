@@ -33,6 +33,7 @@ void kernel_main(void* dtb_addr)
     uart_init_dynamic();
     uart_aux_mu_cntl_reg();
     uart_open_ier_reg();
+    uart_enable_irq();
 
     //初始化timer
     core_timer_init();
